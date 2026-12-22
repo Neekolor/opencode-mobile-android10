@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +67,7 @@ fun ConnectionScopeView(monitor: ConnectionMonitor, isHidden: Boolean, modifier:
     }
 
     Canvas(modifier) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@Canvas
         // Animated: each tick redraws. Still: only a status change (or a resize) does.
         if (reduceMotion) monitor.display else frame
         renderer.isDark = isDark
@@ -166,8 +168,8 @@ internal class ConnectionScopeRenderer {
     var highContrast = false
 
     private val raster = ConnectionTraceRaster()
-    private val shader = RuntimeShader(ConnectionScopeShaders.CONNECTION_SCOPE_FRAGMENT)
-    private val brush = ShaderBrush(shader)
+    private val shader by lazy { RuntimeShader(ConnectionScopeShaders.CONNECTION_SCOPE_FRAGMENT) }
+    private val brush by lazy { ShaderBrush(shader) }
     private var grid: DotScopeGrid? = null
     /** Two fields, alternated per frame, so the render thread never reads one being written. */
     private var fields: List<Pair<Bitmap, BitmapShader>> = emptyList()

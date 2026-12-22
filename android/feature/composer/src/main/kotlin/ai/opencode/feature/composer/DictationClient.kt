@@ -494,7 +494,9 @@ private class SpeechSetup(private val context: Context) {
      */
     private suspend fun setup(install: Boolean): Language = mutex.withLock {
         resolved?.let { return it }
-        val onDevice = withContext(Dispatchers.Main) { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }
+        val onDevice = withContext(Dispatchers.Main) {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        }
         val available = withContext(Dispatchers.Main) { SpeechRecognizer.isRecognitionAvailable(context) }
         if (!onDevice && !available) throw DictationError.LocaleUnsupported()
         val support = withTimeoutOrNull(INSTALL_WAIT) { support(onDevice) }
@@ -517,8 +519,17 @@ private class SpeechSetup(private val context: Context) {
         result
     }
 
+    /** Languages the recognizer reports; local copy so RecognitionSupport (API 33) stays out of signatures. */
+    private data class Support(
+        val onlineLanguages: List<String> = emptyList(),
+        val installedOnDeviceLanguages: List<String> = emptyList(),
+        val pendingOnDeviceLanguages: List<String> = emptyList(),
+        val supportedOnDeviceLanguages: List<String> = emptyList(),
+    )
+
     /** What the recognizer supports, or nil when it can't say (dictation then tries the current language). */
-    private suspend fun support(onDevice: Boolean): RecognitionSupport? = withContext(Dispatchers.Main) {
+    private suspend fun support(onDevice: Boolean): Support? = withContext(Dispatchers.Main) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withContext null
         val recognizer = if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
         try {
             suspendCancellableCoroutine { continuation ->
@@ -527,7 +538,14 @@ private class SpeechSetup(private val context: Context) {
                     mainExecutor,
                     object : RecognitionSupportCallback {
                         override fun onSupportResult(recognitionSupport: RecognitionSupport) {
-                            if (continuation.isActive) continuation.resume(recognitionSupport)
+                            if (continuation.isActive) continuation.resume(
+                                Support(
+                                    onlineLanguages = recognitionSupport.onlineLanguages,
+                                    installedOnDeviceLanguages = recognitionSupport.installedOnDeviceLanguages,
+                                    pendingOnDeviceLanguages = recognitionSupport.pendingOnDeviceLanguages,
+                                    supportedOnDeviceLanguages = recognitionSupport.supportedOnDeviceLanguages,
+                                ),
+                            )
                         }
 
                         override fun onError(error: Int) {
@@ -543,6 +561,7 @@ private class SpeechSetup(private val context: Context) {
 
     /** Downloads the on-device model for [language]: true installed, null scheduled, false when it won't be there. */
     private suspend fun install(language: String): Boolean? = withContext(Dispatchers.Main) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withContext null
         val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
         try {

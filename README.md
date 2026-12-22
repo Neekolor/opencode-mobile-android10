@@ -1,16 +1,34 @@
 # OpenCode Mobile
 
-The OpenCode apps for iOS and Android, the notification relay, and the packages they share.
+A fork of [anomalyco/opencode-mobile](https://github.com/anomalyco/opencode-mobile) with the Android app's minimum version lowered from Android 13 (API 33) to Android 10 (API 29).
 
 | Folder | What | Stack |
 | --- | --- | --- |
-| [ios/](ios/) | OpenCode for iOS | SwiftUI, TCA, Tuist-style `Project.swift` |
-| [android/](android/) | OpenCode for Android | Kotlin, Jetpack Compose, Gradle |
+| [ios/](ios/) | OpenCode for iOS (upstream) | SwiftUI, TCA, Tuist-style `Project.swift` |
+| [android/](android/) | OpenCode for Android, minSdk 29 | Kotlin, Jetpack Compose, Gradle |
 | [relay/](relay/) | Notify relay: completion callbacks to APNs and FCM | Cloudflare Worker, Bun |
 | [packages/voice-logs/](packages/voice-logs/) | Developer voice log sink | TypeScript, Worker |
 
-## Branches and releases
+## Android 10 support
 
-Every change merges to `dev`. Each project ships on its own, from the workflows in
-`.github/workflows`: the apps release from `dev` and are tagged `ios/v*` and `android/v*`. The relay
-deploys its dev stage from `dev`, and the live relay when `production` is fast-forwarded from `dev`.
+The Android app lowers its minimum version from Android 13 (API 33) to Android 10 (API 29) and keeps features working with a fallback where the system API is missing.
+
+- `MIN_SDK` is `29` in `android/build-logic/src/main/kotlin/OpenCodePlugins.kt`; `targetSdk` stays `37`.
+- API 30/31/33 calls in `android/` are guarded with `SDK_INT` checks and fallbacks (shaders, haptics, locale, predictive back, insets, search index, dictation, and others).
+- `ModernAppLanguage.kt` uses reflection so R8 cannot inline API 33 types into code paths that run on older versions.
+- `ios/`, `relay/` and `packages/` are unchanged.
+
+Prebuilt APKs are available on the Releases page.
+
+## Build
+
+```sh
+cd android
+./gradlew :app:assembleRelease
+```
+
+Needs JDK 17 and the Android SDK with platform 37.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

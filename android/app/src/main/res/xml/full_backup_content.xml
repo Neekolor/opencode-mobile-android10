@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pre-API 31 backup rules, equivalent to data_extraction_rules.xml. Android 10 ignores
+  android:dataExtractionRules and reads this instead, so composer state and attachments stay
+  on this phone there too. Preferences are still backed up; keychain items live in noBackupFilesDir.
+-->
+<full-backup-content>
+    <exclude domain="file" path="support/composer-state.json" />
+    <exclude domain="file" path="support/ComposerAttachments/" />
+    <exclude domain="file" path="support/" />
+    <exclude domain="file" path="documents/" />
+</full-backup-content>

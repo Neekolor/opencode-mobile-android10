@@ -6,6 +6,7 @@ import ai.opencode.core.ui.appFormattingLocale
 import ai.opencode.server.retry.NetworkPathMonitor
 import android.icu.number.Notation
 import android.icu.number.NumberFormatter
+import android.os.Build
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import java.text.NumberFormat
@@ -122,7 +123,12 @@ data class LinkPreview(
         /** A repository's stars and language, as its facts read. */
         fun repositoryFacts(details: GitHubPreview): String? {
             val stars = details.stars?.let {
-                "★ " + NumberFormatter.withLocale(appFormattingLocale()).notation(Notation.compactShort()).format(it).toString()
+                val text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    NumberFormatter.withLocale(appFormattingLocale()).notation(Notation.compactShort()).format(it).toString()
+                } else {
+                    NumberFormat.getIntegerInstance(appFormattingLocale()).format(it)
+                }
+                "★ " + text
             }
             val parts = listOfNotNull(stars, details.language)
             return if (parts.isEmpty()) null else parts.joinToString(" · ")

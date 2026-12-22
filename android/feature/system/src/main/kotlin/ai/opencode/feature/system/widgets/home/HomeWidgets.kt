@@ -69,7 +69,7 @@ internal object HomeWidgetStore {
 
 /** The redesigned home-screen widgets as a group: every receiver in this package. */
 object HomeWidgets {
-    private val PACKAGE = HomeWidgets::class.java.packageName + "."
+    private const val PACKAGE = "ai.opencode.feature.system.widgets.home."
 
     /** Asks every placed widget to draw again, whether or not its process was alive to see the change. */
     fun redraw(context: Context) {

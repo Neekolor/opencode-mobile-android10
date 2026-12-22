@@ -1560,7 +1560,7 @@ internal fun MediaBackHandler(enabled: Boolean, onBack: () -> Unit) {
     val activity = LocalContext.current.findActivity() ?: return
     val currentOnBack by rememberUpdatedState(onBack)
     DisposableEffect(activity, enabled) {
-        if (!enabled) return@DisposableEffect onDispose { }
+        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@DisposableEffect onDispose { }
         val callback = OnBackInvokedCallback { currentOnBack() }
         activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
         onDispose { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
@@ -1586,7 +1586,7 @@ internal fun MediaPredictiveBackHandler(
     val currentOnCancelled by rememberUpdatedState(onCancelled)
     val currentOnInvoked by rememberUpdatedState(onInvoked)
     DisposableEffect(activity, enabled) {
-        if (!enabled) return@DisposableEffect onDispose { }
+        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@DisposableEffect onDispose { }
         // Android 13 reports no gesture progress to apps, so back there only dismisses.
         val callback = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             OnBackInvokedCallback { currentOnInvoked() }

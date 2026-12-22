@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.*
 import android.media.audiofx.*
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -66,13 +67,15 @@ class LiveVoiceAudioSession(private val context: Context) : VoiceAudioSessionCon
     private var observedMode: Int? = null
     private val deviceIDs = mutableSetOf<Int>()
     private val handler = Handler(Looper.getMainLooper())
-    private val modeListener = AudioManager.OnModeChangedListener {
-        val changed = synchronized(this) {
-            val current = manager.mode
-            (registered && current != observedMode).also { observedMode = current }
+    private val modeListener = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        AudioManager.OnModeChangedListener {
+            val changed = synchronized(this) {
+                val current = manager.mode
+                (registered && current != observedMode).also { observedMode = current }
+            }
+            if (changed) routeChanged()
         }
-        if (changed) routeChanged()
-    }
+    } else null
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             val changed = synchronized(this@LiveVoiceAudioSession) {
@@ -89,7 +92,11 @@ class LiveVoiceAudioSession(private val context: Context) : VoiceAudioSessionCon
     }
     private fun routeChanged() { synchronized(this) { listeners.values.map { it.second } }.forEach { it() } }
     override val mode get() = manager.mode
-    override val outputPorts get() = listOfNotNull(manager.communicationDevice?.type)
+    override val outputPorts get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        listOfNotNull(manager.communicationDevice?.type)
+    } else {
+        manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+    }
     override val isInputAvailable get() = manager.getDevices(AudioManager.GET_DEVICES_INPUTS).isNotEmpty()
     override val routeDescription get() = VoiceAudioQuality.route(manager)
     override suspend fun requestRecordPermission(): Boolean {
@@ -129,6 +136,12 @@ class LiveVoiceAudioSession(private val context: Context) : VoiceAudioSessionCon
         if (activeRequest != null) runCatching { manager.abandonAudioFocusRequest(activeRequest) }
     }
     override fun route(atEar: Boolean, demo: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            if (demo) return
+            val external = VoiceAudioRoute.hasExternalOutput(outputPorts)
+            runCatching { manager.isSpeakerphoneOn = !atEar && !external }
+            return
+        }
         if (demo) { runCatching { manager.clearCommunicationDevice() }; return }
         val available = runCatching { manager.availableCommunicationDevices }.getOrElse { emptyList() }
         val current = runCatching { manager.communicationDevice }.getOrNull()
@@ -160,7 +173,7 @@ class LiveVoiceAudioSession(private val context: Context) : VoiceAudioSessionCon
             // registerAudioDeviceCallback immediately reports every existing device.
             deviceIDs.addAll(manager.getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS).map { it.id })
             manager.registerAudioDeviceCallback(devices, handler)
-            manager.addOnModeChangedListener(context.mainExecutor, modeListener)
+            if (modeListener != null) manager.addOnModeChangedListener(context.mainExecutor, modeListener)
             // A selected communication device is an output override. Our route() writes it too.
             registered = true
         }
@@ -169,7 +182,7 @@ class LiveVoiceAudioSession(private val context: Context) : VoiceAudioSessionCon
         listeners.remove(id)
         if (listeners.isEmpty() && registered) {
             manager.unregisterAudioDeviceCallback(devices)
-            manager.removeOnModeChangedListener(modeListener)
+            if (modeListener != null) manager.removeOnModeChangedListener(modeListener)
             registered = false
             deviceIDs.clear()
         }

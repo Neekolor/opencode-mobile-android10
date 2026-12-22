@@ -12,9 +12,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.os.Build
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -87,7 +89,7 @@ internal class AgentFilePictureInPicture(private val activity: ComponentActivity
     fun attach() {
         player.addListener(listener)
         activity.addOnPictureInPictureModeChangedListener(modeListener)
-        activity.registerReceiver(receiver, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(activity, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
         update()
     }
 
@@ -98,7 +100,9 @@ internal class AgentFilePictureInPicture(private val activity: ComponentActivity
         // The activity's params outlive the page: nothing starts PiP once the video is gone.
         if (isSupported) {
             runCatching {
-                activity.setPictureInPictureParams(PictureInPictureParams.Builder().setAutoEnterEnabled(false).setActions(emptyList()).build())
+                val builder = PictureInPictureParams.Builder()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(false)
+                activity.setPictureInPictureParams(builder.setActions(emptyList()).build())
             }
         }
     }
@@ -118,10 +122,12 @@ internal class AgentFilePictureInPicture(private val activity: ComponentActivity
 
     private fun params(): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // Like AVKit's, the window follows the playing video home.
-            .setAutoEnterEnabled(player.isPlaying)
-            .setSeamlessResizeEnabled(true)
-            .setActions(listOf(playPauseAction()))
+            builder.setAutoEnterEnabled(player.isPlaying)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        builder.setActions(listOf(playPauseAction()))
         aspectRatio()?.let(builder::setAspectRatio)
         videoFrame?.let { frame ->
             builder.setSourceRectHint(
