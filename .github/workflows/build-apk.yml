@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -33,6 +33,7 @@ jobs:
         run: ./gradlew :app:assembleRelease --no-daemon
 
       - name: Sign release APK
+        id: sign
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -43,22 +44,47 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           UNSIGNED=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
+          VERSION=$("$BUILD_TOOLS/aapt2" dump badging "$UNSIGNED" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "could not read versionName from $UNSIGNED" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          APK="$RUNNER_TEMP/opencode-android-android10.apk"
           "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE" \
             --ks-key-alias opencode \
             --ks-pass env:KEYSTORE_PASSWORD \
             --key-pass env:KEY_PASSWORD \
-            --out "$RUNNER_TEMP/opencode-android-minsdk29-release.apk" \
+            --out "$APK" \
             "$RUNNER_TEMP/aligned.apk"
-          "$BUILD_TOOLS/apksigner" verify --print-certs "$RUNNER_TEMP/opencode-android-minsdk29-release.apk"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: opencode-android-minsdk29-release
-          path: ${{ runner.temp }}/opencode-android-minsdk29-release.apk
+          name: opencode-android-android10
+          path: ${{ runner.temp }}/opencode-android-android10.apk
           if-no-files-found: error
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.sign.outputs.version }}
+        run: |
+          set -euo pipefail
+          APK="$RUNNER_TEMP/opencode-android-android10.apk"
+          TAG="android/v${VERSION}-android10"
+          TITLE="Android v${VERSION} android10"
+          NOTES="Android 10 (minSdk 29) build of OpenCode Android v${VERSION}.
+
+          Signed with the fork's own key, not the official one: uninstall the official app before installing."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
+          fi
 
       - name: Clean up keystore
         if: always()
