@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -77,13 +79,84 @@ jobs:
           APK="$RUNNER_TEMP/opencode-android-android10.apk"
           TAG="android/v${VERSION}-android10"
           TITLE="Android v${VERSION} android10"
-          NOTES="Android 10 (minSdk 29) build of OpenCode Android v${VERSION}.
+          PREV_TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --exclude-drafts --json tagName -q '.[0].tagName' || true)
+          export PREV_TAG TAG
+          python3 - <<'PY' > "$RUNNER_TEMP/notes.md"
+          import json, os, re, subprocess, urllib.request
 
-          Signed with the fork's own key, not the official one: uninstall the official app before installing."
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ.get("GH_TOKEN", "")
+          prev_tag = os.environ.get("PREV_TAG", "")
+          tag = os.environ["TAG"]
+
+          def api(path):
+              req = urllib.request.Request("https://api.github.com" + path, headers={
+                  "Authorization": "Bearer " + token,
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "release-notes"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
+
+          rng = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+          raw = subprocess.run(["git", "log", "--no-merges", "--reverse", "--format=%H%x1f%s%x1f%ae", rng],
+                               capture_output=True, text=True, check=True).stdout
+          cache = {}
+
+          def login_for(sha, email):
+              if email in cache:
+                  return cache[email]
+              m = re.match(r"^\d+\+(.+)@users\.noreply\.github\.com$", email)
+              login = m.group(1) if m else None
+              if login is None:
+                  try:
+                      login = (api(f"/repos/{repo}/commits/{sha}").get("author") or {}).get("login")
+                  except Exception:
+                      login = None
+              cache[email] = login
+              return login
+
+          lines = []
+          for row in raw.splitlines():
+              sha, subject, email = row.split("\x1f")
+              m = re.match(r"^(.*) \(#(\d+)\)$", subject)
+              if not m:
+                  continue
+              title = m.group(1)
+              if "(ios)" in title.lower():
+                  continue
+              login = login_for(sha, email)
+              lines.append(f"* {title}" + (f" by @{login}" if login else "") + f" in #{m.group(2)}")
+
+          prev_time = ""
+          if prev_tag:
+              try:
+                  prev_time = api(f"/repos/{repo}/releases/tags/{prev_tag}").get("published_at") or ""
+              except Exception:
+                  prev_time = ""
+          try:
+              prs = api(f"/repos/{repo}/pulls?state=closed&base=dev&per_page=100&sort=updated&direction=desc")
+          except Exception:
+              prs = []
+          for p in reversed(prs):
+              if not p.get("merged_at"):
+                  continue
+              if prev_time and p["merged_at"] < prev_time:
+                  continue
+              lines.append(f"* {p['title']} by @{p['user']['login']} in #{p['number']}")
+
+          body = "## What's Changed\n\n"
+          if prev_tag:
+              body += f"Since [{prev_tag}](https://github.com/{repo}/releases/tag/{prev_tag}):\n\n"
+          body += "\n".join(lines)
+          body += f"\n\n**Full Changelog**: https://github.com/{repo}/compare/{prev_tag}...{tag}\n"
+          print(body)
+          PY
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
           else
-            gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
+            gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$RUNNER_TEMP/notes.md"
           fi
 
       - name: Clean up keystore
