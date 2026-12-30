@@ -158,7 +158,7 @@ internal class LiveHaptics(context: Context) {
 
     /** One field grain: a single primitive on touch attributes, or nothing without primitive support. */
     fun playGrain(kind: FieldGrain.Kind, level: Int) {
-        if (!primitives || !isActive() || !systemHapticsEnabled() || !vibrator.hasVibrator()) return
+        if (!primitives || Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isActive() || !systemHapticsEnabled() || !vibrator.hasVibrator()) return
         val index = kind.ordinal * FieldGrain.LEVELS + level.coerceIn(0, FieldGrain.LEVELS - 1)
         var effect = grainEffects[index]
         if (effect == null) {
@@ -170,7 +170,11 @@ internal class LiveHaptics(context: Context) {
             grainEffects[index] = effect
         }
         runCatching {
-            if (touch != null) vibrator.vibrate(effect, touch) else @Suppress("DEPRECATION") vibrator.vibrate(effect)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && touch != null) {
+                vibrator.vibrate(effect, touch)
+            } else {
+                @Suppress("DEPRECATION") vibrator.vibrate(effect)
+            }
         }
             .onFailure { AppLog.app.error { "Field haptic failed: ${it::class.java.simpleName}" } }
     }
@@ -182,7 +186,7 @@ internal class LiveHaptics(context: Context) {
         Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
 
     private fun effect(feedback: HapticFeedback): VibrationEffect {
-        if (!primitives) return fallback(feedback)
+        if (!primitives || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return fallback(feedback)
         val composition = VibrationEffect.startComposition()
         when (feedback) {
             HapticFeedback.Selection -> composition.addPrimitive(Composition.PRIMITIVE_TICK, 0.6f)

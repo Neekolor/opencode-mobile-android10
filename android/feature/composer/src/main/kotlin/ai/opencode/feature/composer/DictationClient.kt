@@ -479,7 +479,7 @@ private class SpeechSetup(private val context: Context) {
     suspend fun loadedModel(install: Boolean): LoadedSpeech {
         val (language, onDevice, isInstallFallback) = setup(install)
         return withContext(Dispatchers.Main) {
-            val recognizer = if (onDevice) {
+            val recognizer = if (onDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             } else {
                 SpeechRecognizer.createSpeechRecognizer(context)

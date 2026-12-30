@@ -123,7 +123,7 @@ class LiveVoiceAudioSession(private val context: Context) : VoiceAudioSessionCon
         }
     }
     @Synchronized override fun deactivate() {
-        runCatching { manager.clearCommunicationDevice() }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching { manager.clearCommunicationDevice() }
         val restore = savedMode; savedMode = null
         if (restore != null) {
             observedMode = restore
@@ -173,7 +173,7 @@ class LiveVoiceAudioSession(private val context: Context) : VoiceAudioSessionCon
             // registerAudioDeviceCallback immediately reports every existing device.
             deviceIDs.addAll(manager.getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS).map { it.id })
             manager.registerAudioDeviceCallback(devices, handler)
-            if (modeListener != null) manager.addOnModeChangedListener(context.mainExecutor, modeListener)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modeListener != null) manager.addOnModeChangedListener(context.mainExecutor, modeListener)
             // A selected communication device is an output override. Our route() writes it too.
             registered = true
         }
@@ -182,7 +182,7 @@ class LiveVoiceAudioSession(private val context: Context) : VoiceAudioSessionCon
         listeners.remove(id)
         if (listeners.isEmpty() && registered) {
             manager.unregisterAudioDeviceCallback(devices)
-            if (modeListener != null) manager.removeOnModeChangedListener(modeListener)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modeListener != null) manager.removeOnModeChangedListener(modeListener)
             registered = false
             deviceIDs.clear()
         }

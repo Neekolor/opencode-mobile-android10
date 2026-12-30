@@ -11,6 +11,7 @@ import android.view.WindowInsetsAnimationControlListener
 import android.view.WindowInsetsAnimationController
 import android.view.accessibility.AccessibilityManager
 import android.view.animation.LinearInterpolator
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -447,6 +448,7 @@ class DrawerKeyboardHold(
  * time, its shown fraction set each frame, finished shown or hidden when the card rests. Asking for
  * control while the keys are down brings them up from hidden, so they rise with a closing card.
  */
+@RequiresApi(Build.VERSION_CODES.R)
 class ImeFollower(private val view: View) : DrawerKeyboardHold.Follower {
     private var controller: WindowInsetsAnimationController? = null
     private var cancellation: CancellationSignal? = null
@@ -590,7 +592,9 @@ fun rememberDrawerKeyboardHold(monitor: DrawerKeyboardMonitor? = null): DrawerKe
     val keyboard = LocalSoftwareKeyboardController.current
     val view = LocalView.current
     val context = LocalContext.current
-    val follower = remember(view) { ImeFollower(view) }
+    val follower: DrawerKeyboardHold.Follower? = remember(view) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ImeFollower(view) else null
+    }
     if (hold.follower !== follower) hold.follower = follower
     val accessibility = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
     DisposableEffect(hold, accessibility) {

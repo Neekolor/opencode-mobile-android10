@@ -13,6 +13,7 @@ import android.graphics.BitmapShader
 import android.graphics.ColorSpace
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.Build
 import android.util.Half
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
@@ -187,7 +188,11 @@ class DotScopeRenderer private constructor() {
     var isQuiet = false
         private set
 
-    private val shader = RuntimeShader(DotScopeShaders.dotScopeFragment)
+    private val shader: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        RuntimeShader(DotScopeShaders.dotScopeFragment)
+    } else {
+        null
+    }
     private var grid: DotScopeGrid? = null
     private var field = FloatArray(0)
     private var bitmap: Bitmap? = null
@@ -222,6 +227,8 @@ class DotScopeRenderer private constructor() {
 
     /** One awaited request per display frame, not a queue of work that can outlive its view. */
     suspend fun render(nowSeconds: Double, pixelWidth: Int, pixelHeight: Int, scale: Float): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        val s = shader as? RuntimeShader ?: return false
         // Snapshot this surface before waiting for the previous frame. No worker reads Compose
         // state, a level source, or mutable main-thread configuration.
         val mode = mode
@@ -255,11 +262,11 @@ class DotScopeRenderer private constructor() {
                 if (bitmap !== publishedBitmap) {
                     val input = BitmapShader(checkNotNull(bitmap), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
                         .apply { filterMode = BitmapShader.FILTER_MODE_NEAREST }
-                    shader.setInputBuffer("field", input)
+                    s.setInputBuffer("field", input)
                     publishedBitmap = bitmap
                 }
                 setUniforms(grid, mode, isDark, state)
-                if (brush == null) brush = ShaderBrush(shader)
+                if (brush == null) brush = ShaderBrush(s)
             }
             true
         }
@@ -329,6 +336,8 @@ class DotScopeRenderer private constructor() {
     }
 
     private fun setUniforms(grid: DotScopeGrid, mode: DotScopeMode, isDark: Boolean, state: FrameState) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val s = shader as? RuntimeShader ?: return
         val palette = DotScopePalette.pearlPalette(isDark)
         val isDictation: Boolean
         val window: FloatArray
@@ -346,17 +355,17 @@ class DotScopeRenderer private constructor() {
             }
         }
         val glow = state.glow
-        shader.setFloatUniform("grid", grid.pitch, grid.columns.toFloat(), grid.rows.toFloat(), grid.scale)
-        shader.setFloatUniform("origin", grid.originX, grid.originY, grid.width, grid.height)
-        shader.setFloatUniform("state", state.live, if (isDark) 1f else 0f, 1f, 1f)
-        shader.setFloatUniform("window", window)
-        shader.setFloatUniform("glow", glow.x, glow.y, state.breath, state.live)
-        shader.setFloatUniform("you", palette.you)
-        shader.setFloatUniform("youCore", palette.youCore)
-        shader.setFloatUniform("agent", if (isDictation) palette.you else palette.agent)
-        shader.setFloatUniform("agentCore", if (isDictation) palette.youCore else palette.agentCore)
-        shader.setFloatUniform("bar", bar)
-        shader.setFloatUniform("shape", shape)
+        s.setFloatUniform("grid", grid.pitch, grid.columns.toFloat(), grid.rows.toFloat(), grid.scale)
+        s.setFloatUniform("origin", grid.originX, grid.originY, grid.width, grid.height)
+        s.setFloatUniform("state", state.live, if (isDark) 1f else 0f, 1f, 1f)
+        s.setFloatUniform("window", window)
+        s.setFloatUniform("glow", glow.x, glow.y, state.breath, state.live)
+        s.setFloatUniform("you", palette.you)
+        s.setFloatUniform("youCore", palette.youCore)
+        s.setFloatUniform("agent", if (isDictation) palette.you else palette.agent)
+        s.setFloatUniform("agentCore", if (isDictation) palette.youCore else palette.agentCore)
+        s.setFloatUniform("bar", bar)
+        s.setFloatUniform("shape", shape)
     }
 
     companion object {
@@ -368,6 +377,7 @@ class DotScopeRenderer private constructor() {
         fun prepare() {
             if (prepared) return
             prepared = true
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
             Thread { runCatching { RuntimeShader(DotScopeShaders.dotScopeFragment) } }.start()
         }
 
@@ -385,9 +395,12 @@ class DotScopeRenderer private constructor() {
         /** Whether display frame [frame] draws: all of them, or every other one while quiet. */
         fun drawsFrame(isQuiet: Boolean, frame: Long): Boolean = !isQuiet || frame % 2 == 0L
 
-        fun make(): DotScopeRenderer? = runCatching { DotScopeRenderer() }
-            .onFailure { AppLog.voice.error("dot_scope_shader_failed type=${it.javaClass.simpleName}") }
-            .getOrNull()
+        fun make(): DotScopeRenderer? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+            return runCatching { DotScopeRenderer() }
+                .onFailure { AppLog.voice.error("dot_scope_shader_failed type=${it.javaClass.simpleName}") }
+                .getOrNull()
+        }
 
         /**
          * A 6.4 s exchange: you speak, a beat, the agent answers, a beat. Each voice is a

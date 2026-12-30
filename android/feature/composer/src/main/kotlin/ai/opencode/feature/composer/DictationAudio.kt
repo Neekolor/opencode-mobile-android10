@@ -920,7 +920,7 @@ object LiveCapture {
             },
             removeObservers = {
                 record.removeOnRoutingChangedListener(routing)
-                if (modes != null) audioManager.removeOnModeChangedListener(modes)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modes != null) audioManager.removeOnModeChangedListener(modes)
                 audioManager.unregisterAudioRecordingCallback(recordings)
             },
         )

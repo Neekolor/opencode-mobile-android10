@@ -33,6 +33,7 @@ import android.content.ContextWrapper
 import android.os.Build
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -625,10 +626,13 @@ private class UserBubbleSelectionToolbar(private val platform: TextToolbar, priv
 /** Back ends the selection (iOS: tapping elsewhere), ahead of the screen's own Back while it's up. */
 @Composable
 private fun SelectionBackHandler(onBack: () -> Unit) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        BackHandler(onBack = onBack)
+        return
+    }
     val activity = LocalContext.current.findActivity() ?: return
     val current by rememberUpdatedState(onBack)
     DisposableEffect(activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@DisposableEffect onDispose { }
         val callback = OnBackInvokedCallback { current() }
         // Above the app's own handlers (default priority), below a full-screen viewer (overlay).
         activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT + 1, callback)
@@ -669,7 +673,13 @@ internal fun Modifier.voiceMessageBackground(
     val reduceMotion = rememberReduceMotion()
     val colors = OpenCodeTheme.colors
     // The shader compiles only for a bubble that reveals, not for every row.
-    val glow = remember { lazy(LazyThreadSafetyMode.NONE) { AgentRevealGlow() } }
+    val glow = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            lazy(LazyThreadSafetyMode.NONE) { AgentRevealGlow() }
+        } else {
+            null
+        }
+    }
     // Only the shape: a run's corners tighten or round on their own.
     val full = TranscriptMetrics.bubbleCornerRadius
     val spec = PromotionMotion.animation<Dp>(reduceMotion)
@@ -691,7 +701,11 @@ internal fun Modifier.voiceMessageBackground(
                     canvas.saveLayer(Rect(0f, 0f, size.width, size.height), Paint().apply { alpha = body })
                     drawOutline(outline, colors.userBubble.copy(alpha = colors.userBubble.alpha * fillAlpha))
                     // Clipped to the bubble's shape, as iOS clips the light (`clipShape`).
-                    clipPath(Path().apply { addOutline(outline) }) { with(glow.value) { draw(reveal.light, corners, colors.isDark) } }
+                    clipPath(Path().apply { addOutline(outline) }) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            glow?.value?.let { g -> with(g) { draw(reveal.light, corners, colors.isDark) } }
+                        }
+                    }
                     canvas.restore()
                 }
             }
@@ -699,7 +713,11 @@ internal fun Modifier.voiceMessageBackground(
                 if (!resting) {
                     drawIntoCanvas { canvas ->
                         canvas.saveLayer(Rect(0f, 0f, size.width, size.height), Paint().apply { alpha = body })
-                        clipPath(Path().apply { addOutline(outline) }) { with(glow.value) { draw(reveal.light, corners, colors.isDark) } }
+                        clipPath(Path().apply { addOutline(outline) }) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                glow?.value?.let { g -> with(g) { draw(reveal.light, corners, colors.isDark) } }
+                            }
+                        }
                         canvas.restore()
                     }
                 }
