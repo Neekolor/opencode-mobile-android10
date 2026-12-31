@@ -116,6 +116,12 @@ jobs:
                   continue
               lines.append(f"* {p['title']} by @{p['user']['login']}")
 
+          try:
+              with open(".github/release-notes.md", encoding="utf-8") as f:
+                  lines.extend(l.strip() for l in f if l.strip().startswith("* "))
+          except FileNotFoundError:
+              pass
+
           body = "## What's Changed\n\n"
           if prev_tag:
               body += f"Since [{prev_tag}](https://github.com/{repo}/releases/tag/{prev_tag}):\n\n"
