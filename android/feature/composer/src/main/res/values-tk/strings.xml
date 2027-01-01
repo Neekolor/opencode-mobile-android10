@@ -108,6 +108,8 @@
     <string name="composer_permission_todos">Wezipe sanawy täzelensinmi?</string>
     <string name="composer_permission_task">Bu kiçi agent başladylsynmy?</string>
     <string name="composer_permission_tool">%1$s üçin rugsat berilsinmi?</string>
+    <!-- Last row of a tool call's arguments when some are left out; %1$d is how many -->
+    <string name="composer_permission_more_arguments">Ýene %1$d</string>
 
     <!-- Request review sheet -->
     <string name="composer_review_requested_by">Talap eden: %1$s</string>

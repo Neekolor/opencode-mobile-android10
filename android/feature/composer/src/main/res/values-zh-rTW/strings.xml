@@ -106,6 +106,8 @@
     <string name="composer_permission_todos">更新任務清單？</string>
     <string name="composer_permission_task">啟動此子代理？</string>
     <string name="composer_permission_tool">允許 %1$s？</string>
+    <!-- Last row of a tool call's arguments when some are left out; %1$d is how many -->
+    <string name="composer_permission_more_arguments">還有 %1$d 個</string>
 
     <!-- Request review sheet -->
     <string name="composer_review_requested_by">由 %1$s 提出要求</string>

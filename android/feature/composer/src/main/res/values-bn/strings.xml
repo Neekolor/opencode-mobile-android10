@@ -108,6 +108,8 @@
     <string name="composer_permission_todos">টাস্ক তালিকা আপডেট করবেন?</string>
     <string name="composer_permission_task">এই সাবএজেন্ট চালু করবেন?</string>
     <string name="composer_permission_tool">%1$s-এর অনুমতি দেবেন?</string>
+    <!-- Last row of a tool call's arguments when some are left out; %1$d is how many -->
+    <string name="composer_permission_more_arguments">আরও %1$dটি</string>
 
     <!-- Request review sheet -->
     <string name="composer_review_requested_by">%1$s অনুরোধ করেছেন</string>

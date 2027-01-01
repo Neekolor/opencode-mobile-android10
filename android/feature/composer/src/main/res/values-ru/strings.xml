@@ -112,6 +112,8 @@
     <string name="composer_permission_todos">Обновить список задач?</string>
     <string name="composer_permission_task">Запустить этого субагента?</string>
     <string name="composer_permission_tool">Разрешить %1$s?</string>
+    <!-- Last row of a tool call's arguments when some are left out; %1$d is how many -->
+    <string name="composer_permission_more_arguments">Ещё %1$d</string>
 
     <!-- Request review sheet -->
     <string name="composer_review_requested_by">Запрос от %1$s</string>

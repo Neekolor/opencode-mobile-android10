@@ -106,6 +106,8 @@
     <string name="composer_permission_todos">ອັບເດດລາຍການວຽກງານບໍ?</string>
     <string name="composer_permission_task">ເລີ່ມຕົວແທນຍ່ອຍນີ້ບໍ?</string>
     <string name="composer_permission_tool">ອະນຸຍາດ %1$s ບໍ?</string>
+    <!-- Last row of a tool call's arguments when some are left out; %1$d is how many -->
+    <string name="composer_permission_more_arguments">ອີກ %1$d</string>
 
     <!-- Request review sheet -->
     <string name="composer_review_requested_by">ຮ້ອງຂໍໂດຍ %1$s</string>

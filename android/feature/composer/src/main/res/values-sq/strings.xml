@@ -108,6 +108,8 @@
     <string name="composer_permission_todos">Të përditësohet lista e detyrave?</string>
     <string name="composer_permission_task">Të niset ky nënagjent?</string>
     <string name="composer_permission_tool">Të lejohet %1$s?</string>
+    <!-- Last row of a tool call's arguments when some are left out; %1$d is how many -->
+    <string name="composer_permission_more_arguments">+%1$d të tjera</string>
 
     <!-- Request review sheet -->
     <string name="composer_review_requested_by">Kërkuar nga %1$s</string>
