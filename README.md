@@ -10,6 +10,8 @@ The OpenCode Android client with its minimum version lowered from Android 13 (AP
 
 </div>
 
+> **Disclaimer:** This project is not built by the OpenCode team and is not affiliated with them in any way.
+
 | Folder | What | Stack |
 | --- | --- | --- |
 | [android/](android/) | OpenCode for Android, minSdk 29 | Kotlin, Jetpack Compose, Gradle |
