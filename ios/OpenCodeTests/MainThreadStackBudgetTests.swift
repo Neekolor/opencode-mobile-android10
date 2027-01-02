@@ -82,7 +82,7 @@ struct MainThreadStackBudgetTests {
       home.sessionDetail?.autocomplete.skills = [
         OpenCodeAutocompleteSkill(id: "kit-motion", name: "kit-motion", description: "Motion"),
       ]
-      home.sessionDetail?.autocomplete.loadedCommandsDirectoryKey = project.directory
+      home.sessionDetail?.autocomplete.loadedCommandsScope = SlashCommandScope(server: server, directory: project.directory)
 
       var initial = AppFeature.State()
       initial.$savedServer.withLock { $0 = server }
@@ -361,6 +361,7 @@ struct MainThreadStackBudgetTests {
       #expect(accepted(.sendTapped, on: drafting) == nil)
       var unsent = detail
       unsent.browser.askDraft = "Unsent"
+      unsent.hasUnrecordedSend = true
       #expect(accepted(ask, on: unsent) == nil)
       #expect(accepted(.sendTapped, on: unsent) == session.id)
       #expect(accepted(.browser(.askTapped), on: detail) == nil)
@@ -370,6 +371,7 @@ struct MainThreadStackBudgetTests {
       let reducer = HomeFeature()
       _ = reducer.reduceSessionDetail(into: &home, action: ask)
       #expect(donated.value.isEmpty)
+      home.sessionDetail?.hasUnrecordedSend = true
       _ = reducer.reduceSessionDetail(into: &home, action: .sendTapped)
       #expect(donated.value == [session.id])
     }

@@ -68,6 +68,7 @@ nonisolated enum ShareDictationError: Error, LocalizedError, Equatable, Sendable
   case lowMemory
   case localeUnsupported
   case audioUnavailable
+  case unsupportedOS
 
   var errorDescription: String? {
     switch self {
@@ -75,6 +76,7 @@ nonisolated enum ShareDictationError: Error, LocalizedError, Equatable, Sendable
     case .lowMemory: "Couldn’t start dictation: not enough memory here"
     case .localeUnsupported: "Couldn’t dictate in this language yet"
     case .audioUnavailable: "Couldn’t start dictation right now"
+    case .unsupportedOS: "In-app dictation requires iOS 26 or later. Use the keyboard microphone instead."
     }
   }
 }
@@ -323,9 +325,11 @@ nonisolated struct SharePendingAudio: @unchecked Sendable {
 
 /// The analyzer already receives mono PCM16. Reserve the WAV header up front
 /// so finishing a long press never copies its entire recording on the UI thread.
-nonisolated private struct VoicePromptAudio {
+nonisolated struct VoicePromptAudio {
   var bytes = Data(count: 44)
   var rate: UInt32 = 0
+
+  init() {}
 
   mutating func append(_ pcm: AVAudioPCMBuffer) -> Bool {
     let size = Int(pcm.frameLength) * 2
@@ -356,7 +360,10 @@ nonisolated private struct VoicePromptAudio {
     header.append(contentsOf: "data".utf8)
     write(size)
     bytes.replaceSubrange(0..<44, with: header)
-    return bytes
+    var out = Data(count: 44)
+    swap(&out, &bytes)
+    rate = 0
+    return out
   }
 }
 

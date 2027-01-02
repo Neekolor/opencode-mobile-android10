@@ -4,11 +4,10 @@ import Foundation
 extension HomeFeature {
   func reduceSubagent(into state: inout State, id: Int, action: SessionFeature.Action) -> Effect<Action> {
     switch action {
-    case .browser, _ where action.sendsComposer:
+    case .browser, _ where state.subagentStack[id: id]?.hasUnrecordedSend == true:
       // The drawer lists the root, which is where the activity shows.
-      if action.isBrowserAskSent || action.sendsComposer {
-        state.noteScreenSendIfAccepted(detail: state.subagentStack[id: id], action: action, at: now)
-      }
+      state.noteScreenSendIfAccepted(detail: state.subagentStack[id: id], action: action, at: now)
+      state.subagentStack[id: id]?.hasUnrecordedSend = false
       guard case .browser = action,
             state.subagentStack.last?.id == id,
             let detail = state.subagentStack[id: id],
@@ -34,6 +33,8 @@ extension HomeFeature {
       return .none
     case let .missingFolderMoved(sessionID, _, directory):
       return sessionMoved(&state, sessionID: sessionID, directory: directory)
+    case let .delegate(.newSession(rest, taps)):
+      return openNewSession(from: id, leaving: rest, taps: taps, in: &state)
     case let .delegate(delegate):
       return reduceSessionDetail(into: &state, action: .delegate(delegate))
     default:
@@ -80,10 +81,12 @@ extension HomeFeature {
       }
       return .none
 
-    case .browser(.askSent), _ where action.sendsComposer:
-      // The session reducer has already run: an accepted send cleared the
-      // draft and is awaiting its reply. Recents lists roots.
-      guard let sessionID = state.noteScreenSendIfAccepted(detail: state.sessionDetail, action: action, at: now) else { return .none }
+    case .browser(.askSent), _ where state.sessionDetail?.hasUnrecordedSend == true:
+      // The session reducer has already run: an accepted send is awaiting
+      // its reply. Recents lists roots.
+      let sentSessionID = state.noteScreenSendIfAccepted(detail: state.sessionDetail, action: action, at: now)
+      state.sessionDetail?.hasUnrecordedSend = false
+      guard let sessionID = sentSessionID else { return .none }
       if !action.isBrowserAskSent, let session = state.sessions.first(where: { $0.id == sessionID }) {
         shareInbox.donateSuggestion(state.server.persistenceID, sessionID, session.title)
       }
@@ -314,6 +317,8 @@ extension HomeFeature {
         state.pendingDeletion = session
         state.deletionError = nil
         return .send(.deleteSessionConfirmed)
+      case let .newSession(rest, taps):
+        return openNewSession(leaving: rest, taps: taps, in: &state)
       case .sendFeedback:
         return .send(.feedback(.requested(state.feedbackContext)))
       case .reportProblem:
@@ -330,6 +335,33 @@ extension HomeFeature {
     }
   }
 
+  /// `/new` from the open session, or from the pushed subagent `screen`.
+  /// While the server is out of reach no draft opens, and the words stay.
+  private func openNewSession(
+    from screen: Int? = nil,
+    leaving rest: String,
+    taps: Bool,
+    in state: inout State
+  ) -> Effect<Action> {
+    guard state.connectionStatus != .disconnected else {
+      haptics.play(.error)
+      if let screen {
+        state.subagentStack[id: screen]?.dictationError = "You’re offline"
+      } else {
+        state.sessionDetail?.dictationError = "You’re offline"
+      }
+      return .none
+    }
+    if taps { haptics.play(.tap) }
+    if let screen {
+      // Leaving pops the screen, which keeps what its composer holds.
+      state.subagentStack[id: screen]?.clearSlashCommand(leaving: rest)
+    } else {
+      state.sessionDetail?.clearSlashCommand(leaving: rest)
+      if let detail = state.sessionDetail { state.syncAbsorbedDraft(for: detail) }
+    }
+    return reduceDrawer(into: &state, action: .newSessionTapped)
+  }
   /// Sends a pushed subagent's screen what Home sends the session's, to
   /// those `matching` picks: they stay live while covered.
   func forwardToSubagents(

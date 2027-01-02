@@ -397,7 +397,9 @@ change must keep, and the tests that pin them.
     `SessionLabTests/testQuotingAssistantReplyInsertsBlockquoteIntoComposer`.
 - **Tool images**: V2 `state.content` file blocks with `data:image/*;base64` URIs are
   projected into stable attachments outside the reducer and shown whole beneath the
-  collapsed Used N row in `JustifiedImageRows` (shared row height, nothing cropped; a
+  collapsed Used N row in `JustifiedImageRows`, except images returned by `read`
+  (directly or flattened onto a Code Mode `execute` call; `OpenCodeToolCall.transcriptImageAttachments`,
+  keeping them on `imageAttachments` for Session Media) (shared row height, nothing cropped; a
   lone image fills the width up to 520 pt). Up to 12 tiles
   (`ToolImageMosaic.maxVisibleTiles`) render inline; larger sets show a high-contrast
   `+N` pill over a subtle scrim on the final visible tile (“Show N more images”), which
@@ -431,11 +433,11 @@ change must keep, and the tests that pin them.
   loads it again on its next repaint. Standalone `MarkdownImage` blocks read cached
   images synchronously on first layout and mark `imageContentRevised` before async load,
   failure, or retry height changes.
-- **Tool groups** (`InlineToolGroupHeader`, `InlineToolRow`): “Used 12 tools”, a red
-  “· 1 failed” when a call failed, flush with the prose edge, no caret. Opened, rows
-  sit on the code band (`TranscriptBand`, 28 pt pitch): regular names, muted details,
-  mono only for commands, failed rows red, running names pulse calmly, Denied in
-  secondary. Settled reads merge; Skill names its skill.
+- **Tool groups** (`InlineToolGroupHeader`, `InlineToolRow`): “Used 12 tools”, flush with
+  the prose edge, no caret; failed calls show only inside the band, never as a count
+  on the header. Opened, rows sit on the code band (`TranscriptBand`, 28 pt pitch):
+  regular names, muted details, mono only for commands, failed rows red, running names
+  pulse calmly, Denied in secondary. Settled reads merge; Skill names its skill.
   Tool rows never show raw JSON: a display name, the command or file as detail, and
   an expanded console block with readable arguments over wrapped output. A group's
   images (`ToolImageMosaic`) and movie cards (`AgentFileCards`) live in a
@@ -448,9 +450,9 @@ change must keep, and the tests that pin them.
   the diff”, “Model classify”, “Browse click e12”, never “Execute shell”. Back-to-back
   repeats share a row with a tertiary “×3”, across scripts too, and a script's reads
   join (“Read a.md, b.md”). More than ten distinct calls are one Script row with a
-  tally (“Script 24 calls · Shell ×18, Read ×6”). A failed call's row is red, a script
-  that threw adds a red Script row after its calls, and either counts in the header's
-  “· 1 failed”. Any of a script's rows opens the script: its code and output.
+  tally (“Script 24 calls · Shell ×18, Read ×6”). A failed call's row is red, and a script
+  that threw adds a red Script row after its calls. Any of a script's rows opens the
+  script: its code and output.
   `OpenCodeToolBounds.metadata` keeps the calls as one short line each, so a script's
   inputs never reach the transcript. An `execute` that reports no calls (an older
   server, or plain JavaScript) stays an Execute row naming the tools its code

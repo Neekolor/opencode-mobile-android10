@@ -341,7 +341,7 @@ nonisolated extension OpenCodeClient {
             error: state?.error?.message,
             errorType: state?.error?.type,
             metadata: state?.metadata.map(OpenCodeToolBounds.metadata) ?? [:],
-            images: toolImages(in: state?.content, idPrefix: partID),
+            images: toolImages(in: state?.content, idPrefix: partID, toolName: part.name, metadata: state?.metadata),
             movies: toolMovies(in: state?.content, idPrefix: partID),
             startedAt: (part.time?.ran ?? part.time?.created)?.date,
             completedAt: part.time?.completed?.date
@@ -417,18 +417,52 @@ nonisolated extension OpenCodeClient {
     return movies.isEmpty ? nil : movies
   }
 
+  /// Input paths of `read` calls inside a Code Mode `execute` call's raw
+  /// `metadata.toolCalls`, read before `OpenCodeToolBounds.metadata` compacts
+  /// it. `read` preserves its input path in each returned file's `name`.
+  /// Matches `canonical` in `packages/core/src/tool/plugin/read.ts` so `alternatePath`
+  /// fallbacks (such as macOS screenshots with U+202F before AM/PM) still match.
+  private static func canonicalReadPath(_ path: String) -> String {
+    String(path.precomposedStringWithCanonicalMapping.unicodeScalars.map { scalar in
+      switch scalar {
+      case "\u{00A0}", "\u{202F}": Character(" ")
+      case "\u{2018}", "\u{2019}": Character("'")
+      default: Character(scalar)
+      }
+    })
+  }
+
+  private static func executeReadPaths(in metadata: [String: OpenCodeJSONValue]?) -> Set<String> {
+    guard case let .array(calls)? = metadata?[OpenCodeScriptCalls.metadataKey] else { return [] }
+    var paths = Set<String>()
+    for call in calls {
+      guard let object = call.object,
+            object["tool"]?.string == "read",
+            let path = object["input"]?.object?["path"]?.string,
+            !path.isEmpty else { continue }
+      paths.insert(canonicalReadPath(path))
+    }
+    return paths
+  }
+
   /// Tool results encode screenshots as `file` blocks with data-URI sources.
   /// Decode at the protocol boundary, never in the reducer or a SwiftUI body.
   /// Keep a tool's total resident image bytes bounded on long transcripts.
   private static func toolImages(
-    in content: [ToolContentPayload]?, idPrefix: String
+    in content: [ToolContentPayload]?,
+    idPrefix: String,
+    toolName: String?,
+    metadata: [String: OpenCodeJSONValue]?
   ) -> [OpenCodeImageAttachment] {
+    guard let content, !content.isEmpty else { return [] }
+    let isRead = toolName == "read"
+    let readPaths = toolName == "execute" ? executeReadPaths(in: metadata) : []
     let maxImages = InlineImageLimits.maxImages
     let maxImageBytes = InlineImageLimits.maxImageBytes
     let maxTotalBytes = InlineImageLimits.maxTotalBytes
     var totalBytes = 0
     var images: [OpenCodeImageAttachment] = []
-    for (index, part) in (content ?? []).enumerated() {
+    for (index, part) in content.enumerated() {
       guard images.count < maxImages else { continue }
       if part.type == "text",
          let text = part.text,
@@ -440,13 +474,15 @@ nonisolated extension OpenCodeClient {
             data: Data(),
             name: placeholder.name,
             mime: placeholder.mime,
-            isUnavailable: true
+            isUnavailable: true,
+            isFromRead: isRead || (!readPaths.isEmpty && (placeholder.name.map { readPaths.contains(canonicalReadPath($0)) } ?? false))
           )
         )
         continue
       }
       guard part.type == "file", let mime = part.mime, mime.lowercased().hasPrefix("image/"),
             let uri = part.uri else { continue }
+      let fromRead = isRead || (!readPaths.isEmpty && (part.name.map { readPaths.contains(canonicalReadPath($0)) } ?? false))
       if let hash = OpenCodeMediaReference.hash(from: uri) {
         let cleanName = (part.name ?? "").split(separator: "/").last.map(String.init).flatMap { $0.isEmpty ? nil : $0 }
         images.append(
@@ -458,7 +494,8 @@ nonisolated extension OpenCodeClient {
             mime: mime,
             byteCount: part.bytes,
             pixelWidth: part.width,
-            pixelHeight: part.height
+            pixelHeight: part.height,
+            isFromRead: fromRead
           )
         )
         continue
@@ -479,7 +516,7 @@ nonisolated extension OpenCodeClient {
       guard let data = decoded,
             data.count <= maxImageBytes, totalBytes + data.count <= maxTotalBytes else { continue }
       totalBytes += data.count
-      images.append(.init(id: "\(idPrefix)-image-\(index)", data: data))
+      images.append(.init(id: "\(idPrefix)-image-\(index)", data: data, isFromRead: fromRead))
     }
     return images
   }

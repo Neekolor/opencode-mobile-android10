@@ -462,6 +462,26 @@ fix it at once. `ServerLinkClient.resetConnections` does the same on purpose:
   `invalidateAndCancel`: a cancelled send or form reply reads as cancellation,
   which nothing retries or reconciles. Read a pool where a task is made; don't
   keep one.
+- **HTTP cache stays in memory, one cache per authorization.** The request
+  pools (`request`, `measuredRequest`) of each authorization generation share
+  their own 16 MiB memory-only `URLCache` (`diskCapacity: 0`) and keep the
+  default `.useProtocolCachePolicy`, so `ETag` / `If-None-Match` / `304`
+  revalidation still works in memory across pool rotations without writing API
+  responses to disk. Changing authorization (a different password, username or
+  custom header), forgetting a server, or clearing the cache atomically
+  replaces the generation with fresh pools and a fresh cache, detaching and
+  clearing the old cache after its in-flight requests finish; a late response
+  can never enter another authorization's cache. The stream, media and
+  long-poll pools, and the share extension's `ShareSender.liveSession`, set
+  `urlCache = nil` and `.reloadIgnoringLocalCacheData`. `OpenCodeApp.init`
+  first replaces `URLCache.shared` with one of zero capacity, which
+  `URLSession.shared` and default configurations inherit. Pairing
+  discovery reads `/api/info` with `.reloadIgnoringLocalCacheData` so a new
+  pairing never picks up an earlier connection's reported addresses. Each launch
+  removes what earlier builds left (`LegacyResponseCache`), off the main
+  thread, from the process's own container: the `Caches/http-cache` directory
+  and the `Cache.db*` and `fsCachedData` files in `Caches/<bundle ID>`.
+  The share extension runs the same removal for its own container at launch.
 - **Addresses raced again.** Whichever address answered before may be on the
   network just left.
 - **Reads go again.** An idempotent GET in flight races the request against the
@@ -594,6 +614,8 @@ take the request twice without a second effect.
 | Address probe (`health`) | GET `/api/info` | yes | 3.5 s | once, all addresses raced | once (`.once`), all addresses raced at once, first verified answer wins (`ServerLinkClient.probe`); no redirects |
 | Pairing | GET `/auth/connect/{code}` | **no** (spends the code) | 15 s | once | once |
 | Home snapshot, ancestry, attention, family, models, inbox, shells, session, transcript, message, history, context, export, plugin, session search | GET | yes | 10–60 s | once | `.request` (a failed snapshot with a live stream is tried again on Home's own 1–30 s backoff) |
+| Remote Dictation models and capability | GET `/api/model?types=transcription&types=chat` and `/api/provider`, GET `/openapi.json` | yes | 60 s (models/provider), 10 s (probe) | — | models on `.request`; provider and OpenAPI probe `.once` (provider failure becomes no provider names; probe 404 → unsupported, other failures → unknown) |
+| Remote Dictation transcription | POST `/api/experimental/generate/transcription` | **no** (sent once; Retry is explicit) | 120 s request (130 s outer finish) | — | `.once`: no automatic retry; bare 404 maps to unsupported with no Retry or saved WAV; other failures keep the recording for manual Retry; 400/502/503 surface the server's JSON `message` |
 | Send a prompt (outbox, composer) | POST `/prompt` with `id` | yes (server dedupes) | 30 s | outbox: 1, 2, 4, 8, 15 s, any 5xx and any status-less error | outbox owns retries on `.send`; client calls inside it `.once`; reconcile by ID before each retry unless no connection was made |
 | Create a session | POST `/api/session` with `id` | yes | 10 s | outbox: as above; voice/Siri/`create_session`: once, no ID | client-made ID everywhere; `.request` |
 | Voice `send_message`, `send_call_log`, Siri | POST `/prompt` with `id` | yes | 30 s | **once** | `.request`, same ID; a prompt that may have arrived (on any attempt) is read back by ID before it's called a failure, and otherwise reported as possibly arrived, with its ID (`sendPromptConfirming`, also Realtime's delegations); Siri's create and send share one 30 s budget |

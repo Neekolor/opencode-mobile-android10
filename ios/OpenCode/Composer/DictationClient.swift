@@ -2,6 +2,7 @@ import AudioToolbox
 import AVFoundation
 import ComposableArchitecture
 import Foundation
+import Sharing
 import os
 import Speech
 import Synchronization
@@ -44,6 +45,10 @@ nonisolated struct DictationClient: Sendable {
   /// Whether dictation is recording, finalizing, or holding the audio
   /// session: a call then starts only once `releaseHold(.call)` returns.
   var holdsAudio: @Sendable () -> Bool = { false }
+  /// Retry a failed remote transcription from its cached WAV.
+  var retry: @Sendable (_ audioFile: String, _ context: DictationContext) async throws -> String = { _, _ in "" }
+  /// Delete one cached retry WAV.
+  var deleteRetry: @Sendable (_ audioFile: String) async -> Void = { _ in }
 }
 
 nonisolated extension DictationClient: DependencyKey {
@@ -135,16 +140,41 @@ nonisolated extension DictationClient: DependencyKey {
     }
 #endif
     @Dependency(\.dictationAudio) var audio
-    let live = LiveDictation(engine: .live(audio: audio))
+    @Dependency(\.openCodeClient) var openCodeClient
+    @Dependency(\.dictationRetryAudio) var retryStore
+    let remoteDictation = SharedReader(.remoteDictation)
+    let transcriptionSettings = SharedReader(.transcriptionSettingsByServer)
+    let loadServerModel: @Sendable (DictationContext) -> DictationModel = { context in
+      makeRemoteDictationModel(
+        context: context,
+        client: openCodeClient,
+        retryStore: retryStore,
+        settings: { transcriptionSettings.wrappedValue }
+      )
+    }
+    let live = LiveDictation(engine: .live(audio: audio, loadServerModel: loadServerModel))
     return Self(
-      prepare: { await live.prepare() },
+      prepare: {
+        guard !remoteDictation.wrappedValue else { return }
+        if #available(iOS 26, *) { await live.prepare() }
+      },
       begin: { live.begin(input: $0) },
       start: { try await live.start($0) },
       stop: { await live.stop($0) },
       cancel: { await live.cancel($0) },
       ends: { live.ends($0, $1) },
       releaseHold: { await audio.endHoldAndWait($0) },
-      holdsAudio: { audio.isInUse }
+      holdsAudio: { audio.isInUse },
+      retry: { audioFile, context in
+        try await retryRemoteDictation(
+          audioFile: audioFile,
+          context: context,
+          client: openCodeClient,
+          retryStore: retryStore,
+          settingsByServer: transcriptionSettings.wrappedValue
+        )
+      },
+      deleteRetry: { audioFile in await retryStore.delete(audioFile) }
     )
   }()
 
@@ -218,6 +248,21 @@ nonisolated enum DictationError: Error, LocalizedError, Equatable {
   case microphoneDenied
   case localeUnsupported
   case audioFormatUnavailable
+  case unsupportedOS
+  case timedOut(retryFile: String? = nil)
+  case serverModelMissing
+  case audioTooLong
+  case serverUnsupported(String)
+  case serverFailed(String, retryFile: String? = nil)
+  case retryMissing
+
+  var retryFile: String? {
+    switch self {
+    case let .timedOut(retryFile): retryFile
+    case let .serverFailed(_, retryFile): retryFile
+    default: nil
+    }
+  }
 
   static let avfAudioErrorDomain = "com.apple.coreaudio.avfaudio"
   private static let audioErrorDomains: Set<String> = [
@@ -236,6 +281,13 @@ nonisolated enum DictationError: Error, LocalizedError, Equatable {
     case .microphoneDenied: "Microphone access is off for OpenCode. Enable it in Settings."
     case .localeUnsupported: "Dictation isn’t available for your language yet."
     case .audioFormatUnavailable: "Couldn’t start dictation right now"
+    case .unsupportedOS: "In-app dictation requires iOS 26 or later. Use the keyboard microphone instead."
+    case .timedOut: "Couldn’t transcribe dictation. The request timed out."
+    case .serverModelMissing: "Choose a transcription model in Settings."
+    case .audioTooLong: "Recording is too long to transcribe."
+    case let .serverUnsupported(message): message
+    case let .serverFailed(message, _): message
+    case .retryMissing: "Couldn’t retry dictation. The recording is no longer available."
     }
   }
 
@@ -339,6 +391,8 @@ nonisolated struct DictationEngine: Sendable {
   var releaseSession: @Sendable (_ end: DictationEnd, _ owner: Int) -> Void
   /// A transcriber with its model installed and loaded.
   var loadModel: @Sendable () async throws -> DictationModel
+  /// The server transcription model for remote dictation, when enabled.
+  var loadServerModel: (@Sendable (DictationContext) -> DictationModel)? = nil
 }
 
 nonisolated enum DictationCaptureEvent: Sendable {
@@ -367,11 +421,19 @@ nonisolated struct DictationModel: Sendable {
   var finish: @Sendable () async -> Void
   /// Ends at once, transcribing nothing more.
   var cancel: @Sendable () async -> Void
+  /// A remote model's outer finish deadline; nil keeps the local finish path.
+  var finishTimeout: Duration? = nil
+  /// Saves the current recording for a manual retry after an outer timeout.
+  var saveRetryAudio: (@Sendable () async -> String?)? = nil
+  /// Deletes a timeout-saved recording unless an error already delivered it.
+  var discardTimeoutRetry: (@Sendable (_ retryFile: String) async -> Void)? = nil
 }
 
 nonisolated extension DictationEngine {
-  static func live(audio: DictationAudio) -> Self {
-    let speech = SpeechSetup()
+  static func live(
+    audio: DictationAudio,
+    loadServerModel: (@Sendable (DictationContext) -> DictationModel)? = nil
+  ) -> Self {
     return Self(
       isPermissionGranted: { AVAudioApplication.shared.recordPermission == .granted },
       requestPermission: { await AVAudioApplication.requestRecordPermission() },
@@ -387,7 +449,10 @@ nonisolated extension DictationEngine {
       },
       releaseSession: { audio.release($0, owner: $1) },
       loadModel: {
-        let loaded = try await speech.loadedModel()
+        guard #available(iOS 26, *) else {
+          throw DictationError.unsupportedOS
+        }
+        let loaded = try await SpeechSetup().loadedModel()
         return DictationModel(
           start: { input, inputFormat in
             let (sequence, builder) = AsyncStream<AnalyzerInput>.makeStream()
@@ -410,13 +475,15 @@ nonisolated extension DictationEngine {
           finish: { try? await loaded.analyzer.finalizeAndFinishThroughEndOfInput() },
           cancel: { await loaded.analyzer.cancelAndFinishNow() }
         )
-      }
+      },
+      loadServerModel: loadServerModel
     )
   }
 }
 
 /// A transcriber and its analyzer with the model loaded, and the audio
 /// format it takes. Used by one recording's closures.
+@available(iOS 26, *)
 nonisolated private final class LoadedSpeech: @unchecked Sendable {
   let transcriber: SpeechTranscriber
   let analyzer: SpeechAnalyzer
@@ -430,6 +497,7 @@ nonisolated private final class LoadedSpeech: @unchecked Sendable {
 }
 
 /// The speech model's locale, install and audio format, resolved once.
+@available(iOS 26, *)
 private actor SpeechSetup {
   /// A new analyzer with the model loaded, ready for audio.
   func loadedModel() async throws -> LoadedSpeech {
@@ -532,8 +600,10 @@ nonisolated final class DictationInput: Sendable {
   /// About two minutes of 48 kHz mono Float32 bounds what waits for a model that never loads.
   private static let maxPendingBytes = 48_000 * 120 * MemoryLayout<Float>.size
   private let stream: ShareAudioStreamBuffer
+  let context: DictationContext?
 
-  init(capturesAudio: Bool = false) {
+  init(capturesAudio: Bool = false, context: DictationContext? = nil) {
+    self.context = context
     stream = ShareAudioStreamBuffer(capacity: Self.maxPendingBytes, capturesAudio: capturesAudio)
   }
 
@@ -547,12 +617,23 @@ nonisolated final class DictationInput: Sendable {
   }
 
   /// Hands over the audio heard so far, then everything that follows.
+  @available(iOS 26, *)
   func connect(converter: BufferConverter, builder: AsyncStream<AnalyzerInput>.Continuation) {
-    stream.connect(
-      converter: converter.base,
+    connect(
+      converter: converter,
       deliver: { builder.yield(AnalyzerInput(buffer: $0)) },
       finish: { builder.finish() }
     )
+  }
+
+  /// Hands converted buffers to another consumer, such as the remote model's WAV collector.
+  @discardableResult
+  func connect(
+    converter: BufferConverter,
+    deliver: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
+    finish: @escaping @Sendable () -> Void
+  ) -> Bool {
+    stream.connect(converter: converter.base, deliver: deliver, finish: finish)
   }
 
   /// The mic stopped: once connected, the analyzer's input ends.
@@ -618,6 +699,8 @@ struct DictationFeature {
       var base = ""
       /// The session it was sent in; nil for a draft. It goes out only there.
       var sessionID: String?
+      /// The folder it was recorded for, kept for a remote retry.
+      var directory: String? = nil
       /// Stopped from the Live Activity, or the app left: its words wait as
       /// a draft instead of sending.
       var keepsAsDraft = false
@@ -648,6 +731,20 @@ struct DictationFeature {
       var press: Int
     }
 
+    /// A private side-question recording whose draft stayed on another screen:
+    /// its words and captured audio return there instead of merging into the
+    /// composer it was carried to.
+    struct Foreign: Equatable {
+      var sessionID: String?
+      /// The originating draft prefix its words follow.
+      var base: String
+      /// The words heard so far.
+      var transcript: String
+      /// The person sent it (rather than tapping Stop): captured audio stays
+      /// with the origin draft even after a screen change disarms the send.
+      var wasSendIntended = false
+    }
+
     struct Carried: Equatable {
       var phase: Phase
       var recording: Int
@@ -659,11 +756,20 @@ struct DictationFeature {
       /// It was answering a pending request here: it ends with this screen
       /// instead of following to the next (`discarded`).
       var isAnswer = false
+      /// A finishing send the old screen had already disarmed.
+      var finishingDisarmed = false
       /// The recording's input, so captured audio survives the carry.
       var capture = DictationRecordingInput()
+      /// A private side-question recording that stays with its own draft.
+      var foreign: Foreign? = nil
     }
 
     var phase: Phase = .idle
+    /// A finishing recording was let go to send, then disarmed (other
+    /// content merged into its composer, the screen changed, or the app
+    /// left): its words and captured audio land in the composer, but it
+    /// never sends. False for an intentional Stop, which discards audio.
+    var finishingDisarmed = false
     var error: String?
     /// What was typed before the recording, spaced for its words to follow.
     /// The engine streams only the words; they land after this.
@@ -703,9 +809,21 @@ struct DictationFeature {
     /// An answer's recording carried from the last screen, to be discarded
     /// when this screen's `.task` starts.
     var discarded: Discarded?
+    /// A cached retry WAV from a screen this one replaced, deleted at `.task`.
+    var discardedRetryFile: String? = nil
+    /// A failed remote recording whose cached WAV can be tried again.
+    var retry: FailedDictationRecording?
+    /// Whether the retry request is in flight.
+    var isRetrying = false
+    /// A private side-question recording carried off its own screen: its
+    /// words and captured audio return to that session's draft instead of
+    /// merging into this screen's ordinary composer.
+    var foreign: Foreign? = nil
     /// The live recording's input: captured audio counts as content before
     /// the speech model returns its first hypothesis.
     @ObservationStateIgnored var capture = DictationRecordingInput()
+
+    var canRetry: Bool { retry != nil }
 
     var isDictating: Bool {
       phase == .preparing || phase == .recording
@@ -782,8 +900,10 @@ struct DictationFeature {
     mutating func enterBackground() {
       if case .finishing(send: .some) = phase {
         phase = .finishing(send: nil)
+        finishingDisarmed = true
       }
       sending?.keepsAsDraft = true
+      if isRetrying { retry?.delivery = nil }
     }
   }
 
@@ -814,7 +934,11 @@ struct DictationFeature {
     case stopRequested
     case ready
     case updated(String, recording: Int = 0)
-    case stopped(errorMessage: String?, recording: Int = 0, audio: Data? = nil)
+    case stopped(errorMessage: String?, recording: Int = 0, audio: Data? = nil, retryFile: String? = nil)
+    /// Tapped Retry or Dismiss on the dictation error banner.
+    case retryTapped
+    case errorDismissed
+    case retryFinished(text: String?, error: String?, canRetry: Bool)
   }
 
   nonisolated enum CancelID: Hashable, Sendable {
@@ -849,10 +973,12 @@ struct DictationFeature {
 
       case .stopRequested:
         state.sending?.keepsAsDraft = true
+        state.foreign?.wasSendIntended = false
         // Stop on the Live Activity: like the bar's Stop, the words go to
         // the draft; a send still waiting on its last words doesn't happen.
         if case .finishing(send: .some) = state.phase {
           state.phase = .finishing(send: nil)
+          state.finishingDisarmed = false
           return Self.ends(state.press, .insert, dictation: dictation)
         }
         return Self.finish(&state, send: nil, dictation: dictation)
@@ -864,6 +990,8 @@ struct DictationFeature {
           // go out with the draft instead.
           haptics.play(.tap)
           state.phase = .finishing(send: delivery)
+          state.finishingDisarmed = false
+          state.foreign?.wasSendIntended = true
           return Self.ends(state.press, .send, dictation: dictation)
         }
         guard state.isDictating else { return .none }
@@ -881,7 +1009,8 @@ struct DictationFeature {
         }
         return .none
 
-      case .micPressInterrupted, .micTapped, .micPressBegan, .micPressReleased, .micPressCancelled, .updated, .stopped:
+      case .micPressInterrupted, .micTapped, .micPressBegan, .micPressReleased, .micPressCancelled,
+           .updated, .stopped, .retryTapped, .errorDismissed, .retryFinished:
         return .none
       }
     }
@@ -891,10 +1020,15 @@ struct DictationFeature {
     _ state: inout State,
     draft: String,
     capturesAudio: Bool = false,
+    context: DictationContext? = nil,
     dictation: DictationClient
   ) -> Effect<Action> {
     state.error = nil
+    state.retry = nil
+    state.isRetrying = false
     state.phase = .preparing
+    state.finishingDisarmed = false
+    state.foreign = nil
     // The engine streams whole-session transcripts; they land after
     // whatever was already typed. The base lives in state, not here: a
     // session switch moves the recording to a composer with other text.
@@ -902,7 +1036,7 @@ struct DictationFeature {
     let recording = state.recording
     // The mic starts now, from the touch: the effect below runs on the main
     // actor, after the press's redraw, and only adopts the press's recording.
-    let input = DictationInput(capturesAudio: capturesAudio)
+    let input = DictationInput(capturesAudio: capturesAudio, context: context)
     state.capture.set(input)
     let press = dictation.begin(input)
     state.press = press
@@ -925,7 +1059,11 @@ struct DictationFeature {
       } catch {
         guard !Task.isCancelled else { return }
         AppLog.voice.error("Dictation failed (started=\(didStart ? 1 : 0)): \(DictationError.diagnosticSummary(for: error))")
-        await send(.stopped(errorMessage: DictationError.userMessage(for: error, didStart: didStart), recording: recording))
+        await send(.stopped(
+          errorMessage: DictationError.userMessage(for: error, didStart: didStart),
+          recording: recording,
+          retryFile: (error as? DictationError)?.retryFile
+        ))
       }
     }
     .cancellable(id: CancelID.recording(recording), cancelInFlight: true)
@@ -956,6 +1094,8 @@ struct DictationFeature {
   /// finalized and delivered its last words and audio.
   static func settle(_ state: inout State, endedAt: Date?) {
     state.phase = .idle
+    state.finishingDisarmed = false
+    state.foreign = nil
     state.hold = nil
     state.capture.set(nil)
     if let endedAt { state.endedAt = endedAt }
@@ -971,6 +1111,8 @@ struct DictationFeature {
   ) -> Effect<Action> {
     guard state.isDictating else { return .none }
     state.phase = .finishing(send: delivery)
+    state.finishingDisarmed = false
+    state.foreign?.wasSendIntended = delivery != nil
     let press = state.press
     let end: DictationEnd = delivery == nil ? .insert : .send
     return .run { _ in
