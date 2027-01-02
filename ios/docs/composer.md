@@ -692,6 +692,26 @@ extra attempts; the identity is observational only (network-resilience.md).
   `capabilities.input` must list audio (`audio` or an `audio/*` type) and the provider
   route (`AudioInputRoute`, desktop's list) and server version must support it (Gemini from 2.5.1, Responses after 2.5.1; verified dev builds
   from 1437). Unknown routes or builds use text.
+- **Remote Dictation** is an opt-in setting in Settings › Sessions, off by default.
+  When on, a press still records through the same mic and audio-session path, but
+  skips the on-device model warm-up and streams nothing live: when the mic stops,
+  the captured audio is converted to a **16 kHz mono PCM16 WAV** (max
+  20 MiB) and sent once to `POST /api/experimental/generate/transcription`
+  (120 s request timeout, 130 s outer finish timeout, no automatic retry). The
+  prompt is the active directory, recent user/assistant turns and current draft
+  with the Android 3,600 weighted-character budget, plus the saved language and
+  custom prompt. Success replaces the draft/held text with the single returned
+  transcript. A failed recording that stays in the composer keeps the WAV in the
+  private `Caches/OpenCode/dictation-retry` directory for **Retry**, unless the
+  server is unsupported or the recording is over 20 MiB; dismissing or starting a
+  new press deletes it, and startup clears stale files. A private side-question
+  recording that crossed to another screen returns its partial words to its origin
+  draft and deletes its retry WAV instead of offering Retry. The dictation error banner is
+  one line, expands to eight lines, and offers Retry (disabled with a progress
+  spinner while retrying; hidden when no cached recording remains) and Dismiss.
+  Send Voice as Audio still applies on
+  a successful deferred send (the first send includes `voice.wav` alongside the
+  transcript); retry sends text only.
 
 
 - Recording folds the composer to its control row: × · scope · ■ · ↑

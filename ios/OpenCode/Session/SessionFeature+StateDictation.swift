@@ -11,6 +11,15 @@ extension SessionFeature.State {
     /// out of this composer's projection and keys.
     var hasLiveDictation: Bool { dictation.hasLive && dictation.foreign == nil }
 
+    var isRetryingDictation: Bool { dictation.isRetrying }
+    var canRetryDictation: Bool { dictation.canRetry }
+
+    /// A cached retry WAV from the screen this one replaced, deleted at `.task`.
+    var discardedRetryFile: String? {
+      get { dictation.discardedRetryFile }
+      set { dictation.discardedRetryFile = newValue }
+    }
+
     nonisolated static let raiseToTalkGrace: TimeInterval = DictationFeature.State.raiseToTalkGrace
 
     /// Raise to Talk never starts a call while the mic records or finalizes

@@ -237,7 +237,8 @@ extension SessionFeature {
       state.draft.removeLast()
       if state.isAnsweringRequest {
         // The answer stands as it is: a choice, or the bar's words.
-        return sendRequestBar(&state)
+        let send = sendRequestBar(&state)
+        return .merge(clearDictationRetry(&state), send)
       }
       guard state.hasPromptContent else { return .none }
       return .send(.sendTapped)
@@ -245,7 +246,8 @@ extension SessionFeature {
     case .commandReturnTapped:
       guard !state.hasLiveDictation, state.dictationHold == nil else { return .none }
       if state.isAnsweringRequest {
-        return sendRequestBar(&state)
+        let send = sendRequestBar(&state)
+        return .merge(clearDictationRetry(&state), send)
       }
       guard state.canSendPrompt else { return .none }
       return .send(.sendTapped)
@@ -267,7 +269,11 @@ extension SessionFeature {
   ) -> Effect<Action> {
     state.dictationSendPending = false
     // The bar is a pending request's answer: Send answers it.
-    if state.isAnsweringRequest { return sendRequestBar(&state) }
+    if state.isAnsweringRequest {
+      let send = sendRequestBar(&state)
+      guard !keepsDictation, !isDeferred else { return send }
+      return .merge(clearDictationRetry(&state), send)
+    }
     // Earlier sends still on their way never hold this one up: the
     // outbox delivers them in order while each shows at once.
     // A lingering keyboard submit must not turn an answer into chat input.
@@ -340,12 +346,17 @@ extension SessionFeature {
     case .run, .open:
       // A finalizing recording leaves a newer press running.
       let stopDictating = keepsDictation || state.dictation.foreign != nil ? .none : stopDictation(&state)
-      state.dictationError = nil
+      var clearRetry: Effect<Action> = .none
+      if !keepsDictation, !isDeferred {
+        clearRetry = clearDictationRetry(&state)
+      } else if state.dictation.retry == nil, !state.dictation.isRetrying {
+        state.dictationError = nil
+      }
       state.clearSendAfterUploads()
       let action = state.applySlashCommandDecision(
         decision, leaving: "", taps: !isDeferred, haptics: haptics
       ) ?? .none
-      return .merge(stopDictating, .cancel(id: CancelID.autocompleteAutoRun), action)
+      return .merge(stopDictating, clearRetry, .cancel(id: CancelID.autocompleteAutoRun), action)
     case .executeServer, .askSideQuestion, .fill, .prompt:
       break
     }
@@ -404,7 +415,12 @@ extension SessionFeature {
         return .none
       }
       let stopDictating = keepsDictation || state.dictation.foreign != nil ? .none : stopDictation(&state)
-      state.dictationError = nil
+      var clearRetry: Effect<Action> = .none
+      if !keepsDictation, !isDeferred {
+        clearRetry = clearDictationRetry(&state)
+      } else if state.dictation.retry == nil, !state.dictation.isRetrying {
+        state.dictationError = nil
+      }
       if !isDeferred {
         haptics.play(.tap)
         playSendSound(state)
@@ -444,6 +460,7 @@ extension SessionFeature {
       AppLog.send.info("command send: session=\(existingSessionID ?? clientSessionID ?? "none") length=\(execution.argumentsText.count)")
       return .merge(
         stopDictating,
+        clearRetry,
         .cancel(id: CancelID.autocompleteAutoRun),
         cancelRevert,
         windowReset,
@@ -563,7 +580,12 @@ extension SessionFeature {
       playSendSound(state)
     }
     let stopDictating = keepsDictation || state.dictation.foreign != nil ? .none : stopDictation(&state)
-    state.dictationError = nil
+    var clearRetry: Effect<Action> = .none
+    if !keepsDictation, !isDeferred {
+      clearRetry = clearDictationRetry(&state)
+    } else if state.dictation.retry == nil, !state.dictation.isRetrying {
+      state.dictationError = nil
+    }
     let sentChips = state.autocomplete.chips.filter { !isSideQuestion || $0.item.kind != .command }
     let promptText = isSideQuestion ? Self.sideQuestionInstructions + "\n\n" + text : text
     let augmentation = ComposerAutocompleteDraftResolution.augment(
@@ -589,6 +611,7 @@ extension SessionFeature {
       let prompt = OpenCodeGeneration(text: sentText, attachments: attachments, mentions: context, quotes: quotes.map(\.quote))
       return .merge(
         stopDictating,
+        clearRetry,
         .cancel(id: CancelID.autocompleteAutoRun),
         askSideQuestion(title, prompt: prompt, sessionID: sessionID, in: &state)
       )
@@ -602,6 +625,7 @@ extension SessionFeature {
     }
     return .merge(
       stopDictating,
+      clearRetry,
       .cancel(id: CancelID.autocompleteAutoRun),
       submit(
         messageID: messageID,

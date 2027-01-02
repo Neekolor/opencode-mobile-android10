@@ -311,7 +311,9 @@ extension SessionFeature {
   /// the user typed. Return's newline alone is a send, not a new answer.
   private func draftEdited(_ state: inout State) -> Effect<Action> {
     if !state.isOnlyReturn(state.draft) { state.applyBarEdit() }
-    if state.dictationError != nil { state.dictationError = nil }
+    if state.dictationError != nil, state.dictation.retry == nil, !state.dictation.isRetrying {
+      state.dictationError = nil
+    }
     state.cancelPendingCommandSend()
     state.clearEditedUndoDraft()
     if !state.hasPromptContent { state.isSharedPrompt = false }
